@@ -1,0 +1,22 @@
+{
+  "name": "eco-link",
+  "version": "1.1.0",
+  "description": "Local screen and sound sharing with Windows-to-Mac keyboard and mouse control",
+  "main": "app/main.cjs",
+  "scripts": {
+    "test": "node smoke.cjs",
+    "win": "electron-builder --win --x64 --publish never",
+    "mac": "electron-builder --mac --arm64 --publish never"
+  },
+  "keywords": [],
+  "author": "1zyxu",
+  "type": "commonjs",
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "ws": "^8.23.4"
+  },
+  "repository": "https://github.com/1zyxu/eco-link.git"
+}

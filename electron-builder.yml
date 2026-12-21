@@ -1,0 +1,22 @@
+appId: com.ecolink.desktop
+productName: Eco Link
+files: ["app/**/*"]
+mac:
+  target: dir
+  identity: null
+  icon: build/icon.png
+  extendInfo:
+    NSAudioCaptureUsageDescription: Share Mac system sound with your paired PC.
+    NSLocalNetworkUsageDescription: Connect to your other computer on the local network.
+  extraResources:
+    - from: EcoKeys
+      to: EcoKeys
+win:
+  signAndEditExecutable: false
+  icon: build/icon.png
+  target: nsis
+nsis:
+  artifactName: EcoLink-Windows.exe
+compression: normal
+directories:
+  output: release

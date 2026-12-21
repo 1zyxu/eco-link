@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; media-src 'self' blob:"
+    />
+    <title>Eco Link</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <i></i>Eco Link <small id="machine"></small><span></span
+      ><button id="updates" title="Check GitHub for updates">
+        Check updates</button
+      ><label id="status">Offline</label
+      ><button hidden id="end">Disconnect</button>
+    </header>
+    <main id="home">
+      <section>
+        <div class="art">
+          <div class="display"></div>
+          <div class="laptop"></div>
+          <b>⇄</b>
+        </div>
+        <h1>Two screens.<br />One workspace.</h1>
+        <p>
+          Mirror either display, stream sound and control your Mac with your
+          Windows mouse and keyboard.
+        </p>
+      </section>
+      <article>
+        <div id="browse">
+          <h2>Nearby devices</h2>
+          <p id="hint">
+            Open Eco Link on both devices and join the same Wi-Fi.
+          </p>
+          <label for="intent">What to share from this device</label>
+          <select id="intent">
+            <option value="both">Screen + audio</option>
+            <option value="video">Screen only</option>
+            <option value="audio">Audio only</option>
+            <option value="none">Connect only</option>
+          </select>
+          <div id="devices"></div>
+          <small id="searching">Looking for devices…</small>
+        </div>
+        <div id="invite" hidden>
+          <label id="direction"></label>
+          <h2 id="person"></h2>
+          <p id="description"></p>
+          <div id="actions">
+            <button id="decline">Decline</button
+            ><button id="accept" class="primary">Accept</button>
+          </div>
+          <button hidden id="cancel">Cancel</button>
+        </div>
+      </article>
+    </main>
+    <div id="desk" hidden>
+      <div id="bar">
+        <strong id="route"></strong><span></span
+        ><select id="mode">
+          <option value="both">Screen + audio</option>
+          <option value="video">Screen only</option>
+          <option value="audio">Audio only</option></select
+        ><select id="fps">
+          <option>60 fps</option>
+          <option>120 fps</option>
+          <option>30 fps</option></select
+        ><button class="primary" id="share">Share this device</button
+        ><button id="stop" hidden>Stop</button>
+      </div>
+      <div id="stage">
+        <div id="badge" hidden>Controlling Mac · Esc to return to Windows</div>
+        <video autoplay playsinline hidden></video>
+        <div id="empty">
+          <i></i>
+          <h2 id="title">Ready to share</h2>
+          <p id="desc">Choose Share on the device you want to stream from.</p>
+        </div>
+      </div>
+      <footer>
+        <button id="keyboard"></button
+        ><select id="speed" title="Mouse speed" hidden>
+          <option value="0.6">0.6×</option>
+          <option value="1" selected>1×</option>
+          <option value="1.5">1.5×</option>
+          <option value="2">2×</option></select
+        ><small id="shortcut"></small><span></span><small id="stats"></small
+        ><button id="mute">Mute</button><button id="full">Full screen</button>
+      </footer>
+    </div>
+    <aside hidden id="notice"></aside>
+    <script src="ui.js"></script>
+  </body>
+</html>
