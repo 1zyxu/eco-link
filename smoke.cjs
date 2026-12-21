@@ -81,6 +81,7 @@ process.on('beforeExit', () => {
     'Clean output verified',
     'Remote quality passed',
     'Windows feed verified',
+    'Capture fallback passed',
   ]) {
     if (!output.includes(item)) {
       console.error('Missing', item)
@@ -227,6 +228,27 @@ async function test() {
       }
     }
   }
+  if (mac) {
+    const capture = navigator.mediaDevices.getDisplayMedia
+    const requests = []
+    navigator.mediaDevices.getDisplayMedia = async (opt) => {
+      requests.push(opt)
+      if (opt.audio)
+        throw new DOMException('Invalid capture constraints', 'AbortError')
+      return capture(opt)
+    }
+    $('mode').value = 'audio'
+    $('share').click()
+    await until(() => !$('share').disabled)
+    if (local || $('captureError').hidden || requests.some((o) => !o.audio))
+      throw Error('Audio privacy regression')
+    $('mode').value = 'both'
+    $('share').click()
+    await until(() => !$('share').disabled)
+    if (!local || activeMode !== 'video' || !$('captureError').hidden)
+      throw Error('Fallback failed')
+    console.log('Capture fallback passed')
+  } else await until(() => $('route').textContent === 'Mac → PC')
   await wait(1200)
   console.log('PASS')
   window.close()

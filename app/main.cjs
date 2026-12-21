@@ -37,7 +37,9 @@ function clearPending() {
   clearInterval(pending?.repeat)
   pending = null
 }
+let wResetPicker
 function reset(reason) {
+  wResetPicker?.()
   clearPending()
   resetKeys()
   const old = peer
@@ -296,21 +298,54 @@ ipcMain.on('key', (_, k, down) => {
     keys.stdin.write(k + ' ' + Number(!!down) + '\n')
 })
 app.whenReady().then(() => {
-  session.defaultSession.setDisplayMediaRequestHandler(async (r, cb) => {
-    try {
-      if (!approved || r.frame !== w.webContents.mainFrame) return cb({})
-      const sources = await desktopCapturer.getSources({
-        types: ['screen'],
-        thumbnailSize: { width: 0, height: 0 },
-      })
-      const video =
-        sources.find(
-          (s) => s.display_id === String(screen.getPrimaryDisplay().id),
-        ) || sources[0]
-      cb(r.audioRequested ? { video, audio: 'loopback' } : { video })
-    } catch {
-      cb({})
-    }
+  const standardCapture = require('./capture.cjs')({
+    getSources: (options) => desktopCapturer.getSources(options),
+    primary: () => screen.getPrimaryDisplay().id,
+    authorized: (frame) =>
+      approved &&
+      !!frame &&
+      !w.isDestroyed() &&
+      frame === w.webContents.mainFrame,
+    report: (reason) => emit('captureFailure', reason),
+    screenStatus: () =>
+      mac ? systemPreferences.getMediaAccessStatus('screen') : 'unknown',
+  })
+  const setPicker = (native) =>
+    session.defaultSession.setDisplayMediaRequestHandler(
+      native
+        ? (_r, reply) => {
+            emit('captureFailure', 'picker')
+            try {
+              reply({})
+            } catch {}
+          }
+        : standardCapture,
+      { useSystemPicker: native },
+    )
+  setPicker(false)
+  ipcMain.handle('picker', (event, on) => {
+    if (
+      !mac ||
+      event.senderFrame !== w.webContents.mainFrame ||
+      (on && !approved)
+    )
+      return false
+    setPicker(on === true)
+    return true
+  })
+  wResetPicker = () => setPicker(false)
+  ipcMain.on('screenSettings', (event) => {
+    if (mac && event.sender === w.webContents)
+      require('electron')
+        .shell.openExternal(
+          'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+        )
+        .catch(() =>
+          emit(
+            'notice',
+            'Open Privacy & Security → Screen & System Audio Recording.',
+          ),
+        )
   })
   w = new BrowserWindow({
     width: 1010,

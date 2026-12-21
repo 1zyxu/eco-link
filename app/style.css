@@ -385,3 +385,16 @@ footer {
     font-size: 13px;
   }
 }
+#captureError {
+  display: flex;
+  align-items: center;
+  background: #3b2b1e;
+  color: #ffe1b4;
+  gap: 8px;
+  padding: 12px 20px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+#captureError button {
+  padding: 8px 10px;
+}

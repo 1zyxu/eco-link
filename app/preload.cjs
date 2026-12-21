@@ -1,9 +1,11 @@
 const { contextBridge, ipcRenderer: i } = require('electron')
 contextBridge.exposeInMainWorld('eco', {
+  picker: (on) => i.invoke('picker', on),
   mac: process.platform === 'darwin',
   send: (k, ...a) => {
     if (
       [
+        'screenSettings',
         'start',
         'accept',
         'decline',

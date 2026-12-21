@@ -317,6 +317,7 @@ async function connect() {
 }
 eco.listen(async (type, m) => {
   try {
+    if (type === 'captureFailure') captureFailure = m
     if (type === 'update') {
       $('updates').textContent = m
       $('updates').classList.toggle('active', m.startsWith('Install'))
@@ -346,6 +347,7 @@ eco.listen(async (type, m) => {
     if (type === 'closed') {
       release()
       access = false
+      $('captureError').hidden = true
       releaseStream()
       channel = null
       output?.close()
@@ -403,11 +405,18 @@ async function tune(track, sender, p) {
   const [width, height, rate] = profiles[p.quality]
   const fps = p.fps
   track.contentHint = 'motion'
-  await track.applyConstraints({
-    width: { max: width },
-    height: { max: height },
-    frameRate: { ideal: fps, max: fps },
-  })
+  try {
+    await track.applyConstraints({
+      width: { max: width },
+      height: { max: height },
+      frameRate: { ideal: fps, max: fps },
+    })
+  } catch (e) {
+    if (!constraintError(e)) throw e
+    await track
+      .applyConstraints({ frameRate: { ideal: Math.min(60, fps) } })
+      .catch(() => {})
+  }
   if (sender.track !== track) return
   const params = sender.getParameters()
   if (!params.encodings.length) return
@@ -415,7 +424,11 @@ async function tune(track, sender, p) {
   Object.assign(params.encodings[0], {
     maxBitrate: rate * 1000000 * (fps === 120 ? 1.35 : 1),
     maxFramerate: fps,
-    scaleResolutionDownBy: 1,
+    scaleResolutionDownBy: Math.max(
+      1,
+      (track.getSettings().width || 0) / width,
+      (track.getSettings().height || 0) / height,
+    ),
   })
   await sender.setParameters(params)
 }
@@ -447,30 +460,77 @@ $('quality').onchange = $('fps').onchange = () => {
   else applyLive()
 }
 
-$('share').onclick = async () => {
-  const mode = $('mode').value,
-    { fps, quality } = profile(),
-    [width, height] = profiles[quality],
+let captureFailure = ''
+function constraintError(e) {
+  return (
+    ['OverconstrainedError', 'TypeError'].includes(e.name) ||
+    /invalid capture constraints/i.test(e.message)
+  )
+}
+function captureMessage(text, settings = false) {
+  $('captureText').textContent = text
+  $('settings').hidden = !settings || !mac
+  $('picker').hidden =
+    !mac || captureFailure === 'session' || captureFailure === 'picker'
+  $('captureError').hidden = false
+}
+$('settings').onclick = () => eco.send('screenSettings')
+$('retry').onclick = () => $('share').click()
+$('dismiss').onclick = () => ($('captureError').hidden = true)
+async function startCapture(mode, id) {
+  const request = (options) => navigator.mediaDevices.getDisplayMedia(options)
+  if (mode === 'video') return request({ video: true, audio: false })
+  try {
+    return await request({ video: true, audio: true })
+  } catch (e) {
+    if (id !== sessionID || captureFailure || !constraintError(e)) throw e
+    // A second audio format is safe for audio-only. Never substitute video for sound.
+    if (mode === 'audio')
+      return request({
+        video: true,
+        audio: { echoCancellation: false },
+        systemAudio: 'include',
+      })
+    return request({ video: true, audio: false })
+  }
+}
+$('share').onclick = () => share(false)
+$('picker').onclick = () => share(true)
+async function share(native) {
+  if ($('share').disabled) return
+  let mode = $('mode').value
+  const { fps, quality } = profile(),
     id = ++sessionID
   let stream
   $('share').disabled = true
+  $('captureError').hidden = true
+  captureFailure = ''
   try {
-    stream = await navigator.mediaDevices.getDisplayMedia({
-      video: {
-        frameRate: { ideal: mode === 'audio' ? 1 : fps },
-        width: { ideal: mode === 'audio' ? 320 : width },
-        height: { ideal: mode === 'audio' ? 180 : height },
-      },
-      audio: mode !== 'video' && {
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: false,
-      },
-      systemAudio: 'include',
-    })
+    if (native) {
+      if (!(await eco.picker(true)))
+        throw Error('Reconnect before choosing a display.')
+      try {
+        if (id !== sessionID) return
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          video: true,
+          audio: mode !== 'video',
+        })
+      } finally {
+        await eco.picker(false).catch(() => {})
+      }
+    } else stream = await startCapture(mode, id)
     if (id !== sessionID) {
       stream.getTracks().forEach((t) => t.stop())
       return
+    }
+    if (mode !== 'audio' && !stream.getVideoTracks().length) {
+      captureFailure = 'display'
+      throw Error('Missing display')
+    }
+    if (mode === 'both' && !stream.getAudioTracks().length) {
+      mode = 'video'
+      $('mode').value = 'video'
+      notice('System sound unavailable. Sharing screen only.')
     }
     if (mode === 'audio')
       for (const t of stream.getVideoTracks()) {
@@ -507,11 +567,31 @@ $('share').onclick = async () => {
   } catch (e) {
     stream?.getTracks().forEach((t) => t.stop())
     if (local === stream && stream) $('stop').click()
-    notice(
-      e.name === 'NotAllowedError'
-        ? 'Allow screen and system audio recording, then reopen Eco Link.'
-        : e.message,
-    )
+    if (id !== sessionID && !stream) return
+    const permission = mac
+      ? 'Allow Eco Link in Privacy & Security → Screen & System Audio Recording, then quit and reopen Eco Link.'
+      : 'Allow screen capture, then try again.'
+    if (captureFailure === 'picker')
+      captureMessage('The system picker is unavailable. ' + permission, true)
+    else if (native && ['NotAllowedError', 'AbortError'].includes(e.name))
+      captureMessage(
+        'No screen selected. Choose a screen or retry automatic capture.',
+        true,
+      )
+    else if (captureFailure === 'session')
+      captureMessage('Sharing session ended. Reconnect to your device.')
+    else if (captureFailure === 'permission' || e.name === 'NotAllowedError')
+      captureMessage(permission, true)
+    else if (captureFailure === 'display' || captureFailure === 'source')
+      captureMessage('No primary display available. ' + permission, true)
+    else if (constraintError(e))
+      captureMessage(
+        mode === 'audio'
+          ? 'System audio capture could not start. ' + permission
+          : 'Display capture failed. ' + permission,
+        true,
+      )
+    else captureMessage(e.message || 'Could not start capture. Try again.')
   } finally {
     $('share').disabled = false
   }

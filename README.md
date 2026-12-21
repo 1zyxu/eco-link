@@ -11,7 +11,7 @@ Share a Mac or Windows desktop over your local network. Use the Windows keyboard
 3. Check the device name and network address on the receiving computer. Click **Accept** to start or **Decline** to dismiss. No pairing code is needed. The initial request expires after 45 seconds.
 4. Use **Switch** on the receiving computer to start sending in the other direction. The current source can also click **Request** and the other device can approve or decline. The Source label shows which device is sending. One source shares at a time. **Stop** ends media. **Disconnect** ends the session and releases control.
 
-The app shares the primary display. Audio only stops the local video track before sending. The capture API may still request screen recording access. System output can continue playing on the source. Microphone audio is excluded. Protected content may be unavailable.
+The app shares the primary display by default. If automatic capture fails on Mac, click **Choose Screen** to use the macOS picker where supported. For Screen + audio, Eco Link can continue with video alone if system audio is unavailable. Audio only never falls back to sending video. Audio only stops the local video track before sending. The capture API may still request screen recording access. System output can continue playing on the source. Microphone audio is excluded. Protected content may be unavailable.
 
 ## Low-latency video
 
@@ -49,6 +49,7 @@ Build on Apple Silicon with Xcode, Node.js and npm.
 npm ci
 bash build.sh
 node update-test.cjs
+node capture-test.cjs
 ```
 
 For the local integration test, extract the matching Electron Darwin ARM64 archive into .test so .test/Electron.app exists. Run `npm test`. Two local Electron processes exercise discovery, decline, accept, automatic sharing, both stream directions and input release. The test substitutes canvas and oscillator media, simulated pointer lock and an input logger. It does not measure physical device latency or verify Windows installation and native capture.
