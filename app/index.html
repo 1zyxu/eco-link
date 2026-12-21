@@ -59,13 +59,27 @@
       </article>
     </main>
     <div id="desk" hidden>
+      <div id="ownerBar">
+        <small id="owner"></small><span></span
+        ><button id="ask">Request switch</button
+        ><button id="obs" hidden>OBS output</button>
+      </div>
+      <div id="switchBox" hidden>
+        <strong id="question"></strong><button id="no">Decline</button
+        ><button id="yes" class="primary">Share</button>
+      </div>
       <div id="bar">
         <strong id="route"></strong><span></span
         ><select id="mode">
           <option value="both">Screen + audio</option>
           <option value="video">Screen only</option>
           <option value="audio">Audio only</option></select
-        ><select id="fps">
+        ><select id="quality" title="Live stream resolution limit">
+          <option value="auto">Auto · 864p</option>
+          <option value="720">Fast · 720p</option>
+          <option value="1080">Full HD</option>
+          <option value="1440">QHD</option></select
+        ><select id="fps" title="Live stream frame rate limit">
           <option>60 fps</option>
           <option>120 fps</option>
           <option>30 fps</option></select

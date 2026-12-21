@@ -1,6 +1,6 @@
 {
   "name": "eco-link",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Local screen and sound sharing with Windows-to-Mac keyboard and mouse control",
   "main": "app/main.cjs",
   "scripts": {

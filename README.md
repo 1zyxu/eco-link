@@ -9,9 +9,21 @@ Share a Mac or Windows desktop over your local network. Use the Windows keyboard
 1. Install the same release on both computers. On Mac, unzip the app and put it in a writable Applications folder. Open Eco Link on both computers on a trusted private Wi-Fi or Ethernet network.
 2. On the sending computer, choose **Screen + audio**, **Screen only**, **Audio only** or **Connect only**. Find your other computer under **Nearby devices** and click **Share** or **Connect**.
 3. Check the device name and network address on the receiving computer. Click **Accept** to start or **Decline** to dismiss. No pairing code is needed. The initial request expires after 45 seconds.
-4. Use **Switch** on the receiving computer to start sending in the other direction. One source shares at a time. **Stop** ends media. **Disconnect** ends the session and releases control.
+4. Use **Switch** on the receiving computer to start sending in the other direction. The current source can also click **Request** and the other device can approve or decline. The Source label shows which device is sending. One source shares at a time. **Stop** ends media. **Disconnect** ends the session and releases control.
 
 The app shares the primary display. Audio only stops the local video track before sending. The capture API may still request screen recording access. System output can continue playing on the source. Microphone audio is excluded. Protected content may be unavailable.
+
+## Low-latency video
+
+Update both computers to 1.2.0 or newer. Start with **Auto** at **60 fps**. Auto caps capture at 1536 × 864 and reduces it under sustained encoder or network pressure. **Fast · 720p** caps capture at 1280 × 720 and targets a lower bitrate. Try 30 fps if capacity is limited. Full HD and QHD favor detail. The FPS and resolution menus on either computer change the current video sender without restarting capture. Actual frame rate and resolution may be lower.
+
+The receiver reports decoded FPS, network round-trip time (RTT) and recent average jitter buffer delay when available. Neither RTT nor buffer delay measures complete screen-to-screen latency. For unstable Wi-Fi, use wired networking or move both computers closer to the access point.
+
+If the initial TCP connection fails, supported peers try connecting in the reverse direction automatically. You still have to accept the invitation. No firewall settings are changed.
+
+## OBS video output
+
+With Windows sending video, click **OBS output** on the Mac. In OBS, use window capture and select **Eco Link OBS**. This frameless window contains only the remote video. It is muted so the main player remains the single audio source. Keep the output window open and unminimized. It goes black when receiving stops and closes on disconnect. The same workflow works in reverse. The Windows source is the entire primary display, including any visible notifications.
 
 ## Control your Mac
 

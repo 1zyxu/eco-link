@@ -12,6 +12,12 @@ for (const role of ['mac', 'pc']) {
       file,
       fs
         .readFileSync(file, 'utf8')
+        .replaceAll('4783', '4983')
+        .replace(
+          'mac ? 49838 : 49839',
+          role === 'mac' ? 'mac ? 49999 : 49839' : 'mac ? 49838 : 49839',
+        )
+        .replaceAll("host: '0.0.0.0'", "host: '127.0.0.1'")
         .replace("process.platform === 'darwin'", String(role === 'mac')),
     )
   }
@@ -20,6 +26,7 @@ for (const role of ['mac', 'pc']) {
     discovery,
     fs
       .readFileSync(discovery, 'utf8')
+      .replaceAll('4784', '4984')
       .replace('of targets', 'of ["127.0.0.1"]')
       .replace("port, '0.0.0.0'", "port, '127.0.0.1'"),
   )
@@ -29,7 +36,12 @@ for (const role of ['mac', 'pc']) {
 ipcMain.on('pointer',(_,op,x,y)=>console.log('MOUSE',op,x,y));ipcMain.removeAllListeners('access');ipcMain.on('access',(_,v)=>emit('access',v));ipcMain.on('key',(_,k,d)=>console.log('TEST KEY',k,d))
 app.commandLine.appendSwitch('autoplay-policy','no-user-gesture-required')
 app.on('browser-window-created',(_,win)=>{
- win.webContents.on('console-message',(e)=>console.log(e.message))
+ if(win!==w && w)return
+ win.webContents.on('did-create-window',child=>{
+ if(child.isMenuBarVisible()&&process.platform==='win32')throw Error('Unexpected menu')
+ console.log('OBS window created')
+})
+win.webContents.on('console-message',(e)=>console.log(e.message))
  win.webContents.once('did-finish-load',async()=>{
  try{
  const result=await win.webContents.executeJavaScript('('+ ${test.toString()}.toString()+')('+'null'+')')
@@ -51,7 +63,7 @@ function run(role) {
     output += s
     console.log(role, s.toString())
   })
-  const timeout = setTimeout(() => p.kill(), 33000)
+  const timeout = setTimeout(() => p.kill(), 50000)
   p.on('exit', (c) => {
     clearTimeout(timeout)
     if (c !== 0) process.exitCode = 1
@@ -65,6 +77,10 @@ process.on('beforeExit', () => {
     'TEST KEY 0 true',
     'TEST KEY 0 false',
     'MOUSE reset',
+    'OBS window created',
+    'Clean output verified',
+    'Remote quality passed',
+    'Windows feed verified',
   ]) {
     if (!output.includes(item)) {
       console.error('Missing', item)
@@ -146,6 +162,41 @@ async function test() {
     window.dispatchEvent(new Event('blur'))
     if (typing || held.size) throw Error('release')
   }
+  if (!mac) {
+    await until(() => video.videoWidth > 0)
+    $('obs').click()
+    await until(() => output?.document.querySelector('video')?.videoWidth > 0)
+    if (
+      output.document.body.children.length !== 1 ||
+      !output.document.querySelector('video').muted
+    )
+      throw Error('OBS controls leaked')
+    console.log('Clean output verified')
+    $('obs').click()
+    $('quality').value = '720'
+    $('quality').onchange()
+    await until(() => !$('switchBox').hidden)
+    $('yes').click()
+  } else {
+    await until(() => $('quality').value === '720')
+    console.log('Remote quality passed')
+    $('ask').click()
+  }
+  await until(() => $('route').textContent === 'PC → Mac')
+  if (mac) {
+    await until(() => video.videoWidth > 0)
+    $('obs').click()
+    await until(() => output?.document.querySelector('video')?.videoWidth > 0)
+    const clean = output.document.querySelector('video')
+    if (
+      output.document.title !== 'Eco Link OBS' ||
+      clean.srcObject.getAudioTracks().length ||
+      clean.srcObject.getVideoTracks()[0] !== remote.getVideoTracks()[0] ||
+      output.document.body.children.length !== 1
+    )
+      throw Error('Wrong PC feed')
+    console.log('Windows feed verified')
+  }
   await wait(300)
   for (const mode of ['both', 'audio', 'video']) {
     for (const host of [true, false]) {
@@ -153,6 +204,8 @@ async function test() {
         $('mode').value = mode
         $('share').click()
         await until(() => local && $('route').textContent.startsWith(here))
+        if (mac && output.document.querySelector('video').srcObject)
+          throw Error('Stale OBS feed')
         if (
           local.getVideoTracks().length !== Number(mode !== 'audio') ||
           local.getAudioTracks().length !== Number(mode !== 'video')

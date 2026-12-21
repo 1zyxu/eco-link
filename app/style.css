@@ -352,3 +352,36 @@ aside {
 #actions button {
   flex: 1;
 }
+#ownerBar,
+#switchBox {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 24px;
+  background: #ffffff05;
+}
+#ownerBar button,
+#switchBox button {
+  padding: 7px 12px;
+}
+#switchBox {
+  background: #18443e;
+}
+#question {
+  flex: 1;
+}
+#bar,
+footer {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#stats {
+  font-size: 12px;
+}
+@media (max-width: 900px) {
+  #bar select,
+  #bar button {
+    padding: 7px;
+    font-size: 13px;
+  }
+}

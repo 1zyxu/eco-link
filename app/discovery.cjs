@@ -1,7 +1,7 @@
 const dgram = require('node:dgram'),
   os = require('node:os'),
   crypto = require('node:crypto')
-module.exports = function discover(mac, emit, available) {
+module.exports = function discover(mac, emit, available, callback) {
   const socket = dgram.createSocket('udp4')
   const port = mac ? 47840 : 47841,
     other = mac ? 47841 : 47840
@@ -14,7 +14,16 @@ module.exports = function discover(mac, emit, available) {
     .hostname()
     .replace(/\.local$/i, '')
     .slice(0, 64)
-  const info = Buffer.from(JSON.stringify({ app: 'eco2', mac, id, name }))
+  const beacon = { app: 'eco2', mac, id, name, version: 2 }
+  const info = Buffer.from(JSON.stringify(beacon))
+  const proof = (key, token) =>
+    crypto
+      .createHmac(
+        'sha256',
+        crypto.diffieHellman({ privateKey: pair.privateKey, publicKey: key }),
+      )
+      .update('return:' + token)
+      .digest('hex')
   function peers() {
     emit(
       'devices',
@@ -63,6 +72,7 @@ module.exports = function discover(mac, emit, available) {
       if (existing && existing.ip === '127.0.0.1' && r.address !== '127.0.0.1')
         return
       devices.set(m.id, {
+        reverse: m.version === 2,
         id: m.id,
         ip: r.address,
         time: Date.now(),
@@ -70,6 +80,16 @@ module.exports = function discover(mac, emit, available) {
         name:
           m.name.replace(/[^\p{L}\p{N} ._()'-]/gu, '').slice(0, 64) || 'Device',
       })
+      if (
+        m.to === id &&
+        available() &&
+        typeof m.token === 'string' &&
+        /^[0-9a-f]{32}$/.test(m.token) &&
+        m.proof === proof(key, m.token)
+      ) {
+        callback(devices.get(m.id), m.token)
+        return
+      }
       if (available() && (!existing || existing.ip !== r.address)) {
         socket.send(info, other, r.address, () => {})
         peers()
@@ -91,6 +111,17 @@ module.exports = function discover(mac, emit, available) {
   return {
     id,
     devices,
+    requestReturn(device, token) {
+      const packet = Buffer.from(
+        JSON.stringify({
+          ...beacon,
+          to: device.id,
+          token,
+          proof: proof(device.key, token),
+        }),
+      )
+      socket.send(packet, other, device.ip, () => {})
+    },
     secret: (device) =>
       crypto.diffieHellman({
         privateKey: pair.privateKey,

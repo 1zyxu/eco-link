@@ -31,7 +31,14 @@ function resetKeys() {
   }
   emit('access', false)
 }
+let pending
+function clearPending() {
+  clearTimeout(pending?.timer)
+  clearInterval(pending?.repeat)
+  pending = null
+}
 function reset(reason) {
+  clearPending()
   resetKeys()
   const old = peer
   peer = null
@@ -40,7 +47,39 @@ function reset(reason) {
   accept = null
   emit('closed', reason)
 }
-function attach(s, code, device, outgoing, mode) {
+function dial(device, token = '') {
+  const suffix = token ? '?return=' + token : ''
+  return new WebSocket(
+    'ws://' +
+      device.ip +
+      ':' +
+      (mac ? 47838 : 47839) +
+      '/' +
+      encodeURIComponent(discovery.id) +
+      suffix,
+    { maxPayload: 131072, handshakeTimeout: 2200 },
+  )
+}
+function reverse(device, mode) {
+  const token = crypto.randomBytes(16).toString('hex')
+  emit('notice', 'Retrying from the other device…')
+  const retry = () => discovery.requestReturn(device, token)
+  pending = {
+    device,
+    mode,
+    token,
+    repeat: setInterval(retry, 1000),
+    timer: setTimeout(
+      () =>
+        reset(
+          'Neither direction connected. Allow Eco Link on both private network firewalls.',
+        ),
+      6500,
+    ),
+  }
+  retry()
+}
+function attach(s, code, device, outgoing, mode, fallback = false) {
   peer = s
   const nonce = crypto.randomBytes(24).toString('hex')
   let key,
@@ -49,15 +88,25 @@ function attach(s, code, device, outgoing, mode) {
   const timer = setTimeout(() => {
     if (peer === s) reset('Pairing timed out')
   }, 45000)
-  s.on('error', () => {
-    if (peer === s) reset('Connection failed. Check address and firewall.')
-  })
+  function failed() {
+    if (peer !== s) return
+    if (fallback && inc === 0 && device.reverse) {
+      peer = null
+      s.terminate()
+      reverse(device, mode)
+    } else
+      reset('Connection failed. Check private network access on both devices.')
+  }
+  s.on('error', failed)
   s.on('close', () => {
     clearTimeout(timer)
-    if (peer === s) reset('Disconnected')
+    if (peer === s) {
+      if (inc === 0) failed()
+      else reset('Disconnected')
+    }
   })
   const start = () => s.send(nonce)
-  if (!outgoing) start()
+  if (s.readyState === WebSocket.OPEN) start()
   else s.on('open', start)
   s.sendPacket = (obj) => {
     const c = crypto.createCipheriv('aes-256-gcm', key, iv(mac, out++))
@@ -137,7 +186,15 @@ function decodeURIComponentSafe(value) {
   }
 }
 function browse() {
-  discovery = require('./discovery.cjs')(mac, emit, () => !peer)
+  discovery = require('./discovery.cjs')(
+    mac,
+    emit,
+    () => !peer && !pending,
+    (device, token) => {
+      if (peer || pending) return
+      attach(dial(device, token), discovery.secret(device), device, false)
+    },
+  )
   server = new WebSocketServer({
     port,
     host: '0.0.0.0',
@@ -149,11 +206,20 @@ function browse() {
   )
   server.on('connection', (s, r) => {
     s.on('error', () => {})
-    const device = discovery.devices.get(decodeURIComponentSafe(r.url.slice(1)))
+    const [raw, token] = r.url.slice(1).split('?return=')
+    const id = decodeURIComponentSafe(raw)
+    const device = token ? pending?.device : discovery.devices.get(id)
+    if (
+      (pending || token) &&
+      (!pending || pending.token !== token || pending.device.id !== id)
+    )
+      return s.terminate()
     if (peer || !device || r.socket.remoteAddress !== device.ip)
       return s.terminate()
     try {
-      attach(s, discovery.secret(device), device, false)
+      const mode = pending?.mode
+      clearPending()
+      attach(s, discovery.secret(device), device, !!token, mode)
     } catch {
       s.terminate()
     }
@@ -161,20 +227,11 @@ function browse() {
 }
 ipcMain.on('start', (_, id, mode) => {
   const device = discovery.devices.get(id)
-  if (peer) return
+  if (peer || pending) return
   if (!device) return reset('Device went offline')
   try {
     const key = discovery.secret(device)
-    const s = new WebSocket(
-      'ws://' +
-        device.ip +
-        ':' +
-        (mac ? 47838 : 47839) +
-        '/' +
-        encodeURIComponent(discovery.id),
-      { maxPayload: 131072 },
-    )
-    attach(s, key, device, true, mode)
+    attach(dial(device), key, device, true, mode, true)
   } catch {
     reset('Device unavailable')
   }
@@ -269,11 +326,36 @@ app.whenReady().then(() => {
       autoplayPolicy: 'no-user-gesture-required',
     },
   })
-  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  w.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (!approved || url !== 'about:blank' || frameName !== 'ecoOutput')
+      return { action: 'deny' }
+    return {
+      action: 'allow',
+      overrideBrowserWindowOptions: {
+        title: 'Eco Link OBS',
+        frame: false,
+        hasShadow: false,
+        autoHideMenuBar: true,
+        backgroundColor: '#000000',
+        webPreferences: {
+          backgroundThrottling: false,
+          nodeIntegration: false,
+          contextIsolation: true,
+        },
+      },
+    }
+  })
+  w.webContents.on('did-create-window', (child) => {
+    child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    child.webContents.on('will-navigate', (e) => e.preventDefault())
+    child.setMenu(null)
+    child.setAspectRatio(child.getSize()[0] / child.getSize()[1])
+  })
   w.webContents.on('will-navigate', (e) => e.preventDefault())
   w.webContents.on('render-process-gone', () => reset(''))
   w.webContents.once('did-finish-load', browse)
-  if (app.isPackaged) require('./updates.cjs').setup(app, w, emit, () => !!peer)
+  if (app.isPackaged)
+    require('./updates.cjs').setup(app, w, emit, () => !!peer || !!pending)
   w.loadFile(path.join(__dirname, 'index.html'))
 })
 app.on('window-all-closed', () => {

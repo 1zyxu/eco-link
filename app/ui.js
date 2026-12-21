@@ -106,13 +106,82 @@ $('mute').onclick = () => {
   video.muted = !video.muted
   $('mute').textContent = video.muted ? 'Unmute' : 'Mute'
 }
+let isReceiving = false,
+  activeMode = '',
+  output,
+  switchTimer
+function syncOutput() {
+  if (!output || output.closed) return
+  const v = output.document.querySelector('video')
+  if (v)
+    v.srcObject = video.hidden ? null : new MediaStream(remote.getVideoTracks())
+}
+$('obs').onclick = () => {
+  if (output && !output.closed) {
+    output.close()
+    return
+  }
+  const height = video.videoWidth
+    ? Math.round((960 * video.videoHeight) / video.videoWidth)
+    : 540
+  output = window.open('about:blank', 'ecoOutput', 'width=960,height=' + height)
+  if (!output) return notice('Could not open the OBS window.')
+  const doc = output.document
+  doc.title = 'Eco Link OBS'
+  doc.body.style.cssText =
+    'margin:0;background:black;overflow:hidden;-webkit-app-region:drag'
+  const v = doc.createElement('video')
+  v.autoplay = true
+  v.muted = true
+  v.playsInline = true
+  v.style.cssText =
+    'display:block;width:100vw;height:100vh;object-fit:contain;pointer-events:none'
+  doc.body.appendChild(v)
+  output.addEventListener('beforeunload', () => {
+    $('obs').textContent = 'OBS output'
+  })
+  $('obs').textContent = 'Close OBS'
+  syncOutput()
+}
+$('ask').onclick = () => {
+  send({ requestSource: $('mode').value })
+  notice('Requested sharing from ' + there)
+}
+function clearRequest() {
+  clearTimeout(switchTimer)
+  $('switchBox').hidden = true
+}
+$('no').onclick = () => {
+  clearRequest()
+  send({ refused: true })
+}
+$('yes').onclick = () => {
+  $('mode').value = $('yes').dataset.mode
+  $('mode').onchange()
+  clearRequest()
+  $('share').click()
+}
 function update(mode = '', incoming = false) {
+  activeMode = mode
+  isReceiving = incoming
+  clearRequest()
+  $('owner').textContent = mode
+    ? 'Source · ' +
+      (incoming ? there : here) +
+      (incoming ? '' : ' (this device)')
+    : 'Select a source'
+  $('ask').hidden = incoming
+  $('ask').textContent = 'Request ' + there + ' → ' + here
+  $('fps').disabled = $('quality').disabled = mode === 'audio'
+
   $('route').textContent = mode
     ? incoming
       ? there + ' → ' + here
       : here + ' → ' + there
     : 'Connected'
   video.hidden = !(incoming && mode && mode !== 'audio')
+  $('obs').hidden = video.hidden && (!output || output.closed)
+  syncOutput()
   $('empty').hidden = !video.hidden
   $('title').textContent = !mode
     ? 'Ready to share'
@@ -159,9 +228,32 @@ function bind(c) {
   c.onmessage = (e) => {
     if (c !== channel) return
     const m = JSON.parse(e.data)
+    if (
+      m.requestSource &&
+      ['both', 'audio', 'video'].includes(m.requestSource)
+    ) {
+      clearRequest()
+      $('question').textContent =
+        there + ' requests your ' + labels[m.requestSource] + '.'
+      $('yes').dataset.mode = m.requestSource
+      $('switchBox').hidden = false
+      switchTimer = setTimeout(() => $('no').click(), 30000)
+      return
+    }
+    if (m.refused) return notice('Switch request declined or expired.')
+    if (m.tune && local?.getVideoTracks().length && validProfile(m.tune)) {
+      showProfile(m.tune)
+      applyLive()
+      return
+    }
+    if (m.profile && validProfile(m.profile)) showProfile(m.profile)
     if (m.mode && ['audio', 'video', 'both'].includes(m.mode)) {
       releaseStream()
-      video.srcObject = remote
+      video.srcObject = new MediaStream(
+        remote
+          .getTracks()
+          .filter((t) => m.mode === 'both' || t.kind === m.mode),
+      )
       video.play().catch(() => {})
       update(m.mode, true)
     } else if (m.stop) {
@@ -188,12 +280,26 @@ async function describe(p, d) {
     })
   if (p === pc) eco.send('signal', p.localDescription.toJSON())
 }
+function preferCodec(p) {
+  const t = p.getTransceivers().find((t) => t.receiver.track.kind === 'video')
+  try {
+    const codecs = RTCRtpReceiver.getCapabilities('video').codecs
+    const h264 = (c) =>
+      c.mimeType === 'video/H264' &&
+      c.sdpFmtpLine?.includes('packetization-mode=1')
+    t.setCodecPreferences([
+      ...codecs.filter(h264),
+      ...codecs.filter((c) => !h264(c)),
+    ])
+  } catch {}
+}
 async function connect() {
   const p = (pc = new RTCPeerConnection({ iceServers: [] }))
   remote = new MediaStream()
   p.ontrack = (e) => {
     remote.addTrack(e.track)
     if ('jitterBufferTarget' in e.receiver) e.receiver.jitterBufferTarget = 0
+    if ('playoutDelayHint' in e.receiver) e.receiver.playoutDelayHint = 0
   }
   p.onconnectionstatechange = () => {
     if (pc === p && p.connectionState === 'failed') {
@@ -204,6 +310,7 @@ async function connect() {
   if (mac) {
     for (const kind of ['video', 'audio'])
       p.addTransceiver(kind, { direction: 'sendrecv' })
+    preferCodec(p)
     bind(p.createDataChannel('controls'))
     await describe(p, await p.createOffer())
   } else p.ondatachannel = (e) => bind(e.channel)
@@ -226,6 +333,7 @@ eco.listen(async (type, m) => {
       await p.setRemoteDescription(m)
       if (!mac) {
         for (const t of p.getTransceivers()) t.direction = 'sendrecv'
+        preferCodec(p)
         await describe(p, await p.createAnswer())
       }
     }
@@ -240,6 +348,9 @@ eco.listen(async (type, m) => {
       access = false
       releaseStream()
       channel = null
+      output?.close()
+      output = null
+      $('obs').textContent = 'OBS output'
       pc?.close()
       pc = null
       video.srcObject = null
@@ -265,16 +376,91 @@ $('stop').onclick = () => {
   send({ stop: true })
   update()
 }
-$('mode').onchange = () => ($('fps').disabled = $('mode').value === 'audio')
+$('mode').onchange = () => {
+  if (!activeMode)
+    $('fps').disabled = $('quality').disabled = $('mode').value === 'audio'
+}
+const profiles = {
+  auto: [1536, 864, 10],
+  720: [1280, 720, 6],
+  1080: [1920, 1080, 16],
+  1440: [2560, 1440, 24],
+}
+function profile() {
+  return { quality: $('quality').value, fps: parseInt($('fps').value) }
+}
+function validProfile(p) {
+  return Object.hasOwn(profiles, p.quality) && [30, 60, 120].includes(p.fps)
+}
+function showProfile(p) {
+  $('quality').value = p.quality
+  $('fps').value = p.fps + ' fps'
+}
+let tuneQueue = Promise.resolve(),
+  pressure = 0,
+  reduced = false
+async function tune(track, sender, p) {
+  const [width, height, rate] = profiles[p.quality]
+  const fps = p.fps
+  track.contentHint = 'motion'
+  await track.applyConstraints({
+    width: { max: width },
+    height: { max: height },
+    frameRate: { ideal: fps, max: fps },
+  })
+  if (sender.track !== track) return
+  const params = sender.getParameters()
+  if (!params.encodings.length) return
+  params.degradationPreference = 'maintain-framerate'
+  Object.assign(params.encodings[0], {
+    maxBitrate: rate * 1000000 * (fps === 120 ? 1.35 : 1),
+    maxFramerate: fps,
+    scaleResolutionDownBy: 1,
+  })
+  await sender.setParameters(params)
+}
+function applyLive(auto = false) {
+  const sender = pc
+    ?.getTransceivers()
+    .find((t) => t.sender.track?.kind === 'video')?.sender
+  if (!sender) return
+  const track = sender.track,
+    p = profile()
+  if (!auto) {
+    pressure = 0
+    reduced = false
+  }
+  tuneQueue = tuneQueue
+    .then(async () => {
+      if (sender.track !== track) return
+      await tune(
+        track,
+        sender,
+        reduced ? { quality: '720', fps: Math.min(60, p.fps) } : p,
+      )
+      if (!auto) send({ profile: p })
+    })
+    .catch((e) => notice('Video settings: ' + e.message))
+}
+$('quality').onchange = $('fps').onchange = () => {
+  if (isReceiving) send({ tune: profile() })
+  else applyLive()
+}
+
 $('share').onclick = async () => {
   const mode = $('mode').value,
-    fps = parseInt($('fps').value),
+    { fps, quality } = profile(),
+    [width, height] = profiles[quality],
     id = ++sessionID
   let stream
   $('share').disabled = true
   try {
     stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: { ideal: fps }, width: { ideal: 2560 } },
+      video: {
+        frameRate: { ideal: mode === 'audio' ? 1 : fps },
+        width: { ideal: mode === 'audio' ? 320 : width },
+        height: { ideal: mode === 'audio' ? 180 : height },
+      },
       audio: mode !== 'video' && {
         echoCancellation: false,
         noiseSuppression: false,
@@ -304,28 +490,18 @@ $('share').onclick = async () => {
       track.onended = () => {
         if (local === stream) $('stop').click()
       }
-      if (track.kind === 'video') {
-        track.contentHint = 'motion'
-        await track
-          .applyConstraints({
-            frameRate: { ideal: fps, max: fps },
-            width: { max: 2560 },
-          })
-          .catch(() => {})
-      }
       if (local !== stream) return
       await sender.replaceTrack(track)
       if (track.kind === 'video') {
-        const params = sender.getParameters()
-        if (params.encodings.length) {
-          params.encodings[0].maxBitrate = 35000000
-          params.encodings[0].maxFramerate = fps
-          await sender.setParameters(params).catch(() => {})
-        }
+        reduced = false
+        pressure = 0
+        await tune(track, sender, { fps, quality }).catch((e) =>
+          notice('Video settings: ' + e.message),
+        )
       }
     }
     if (local === stream) {
-      send({ mode })
+      send({ mode, profile: profile() })
       update(mode)
     }
   } catch (e) {
@@ -340,23 +516,57 @@ $('share').onclick = async () => {
     $('share').disabled = false
   }
 }
+let prior
 setInterval(async () => {
   const p = pc
-  if (!p || video.hidden) return
-  for (const r of (await p.getStats()).values())
-    if (
-      p === pc &&
-      r.type === 'inbound-rtp' &&
-      r.kind === 'video' &&
-      r.frameWidth
-    )
-      $('stats').textContent =
-        r.frameWidth +
-        ' × ' +
-        r.frameHeight +
-        ' · ' +
-        (r.framesPerSecond || 0) +
-        ' fps'
+  if (!p || !activeMode || activeMode === 'audio') return
+  const stats = await p.getStats().catch(() => null)
+  if (!stats || pc !== p) return
+  const all = [...stats.values()]
+  const r = all.find(
+    (v) =>
+      v.type === (isReceiving ? 'inbound-rtp' : 'outbound-rtp') &&
+      v.kind === 'video' &&
+      v.frameWidth,
+  )
+  if (!r) return
+  const pair = all.find(
+    (v) =>
+      v.type === 'candidate-pair' && v.state === 'succeeded' && v.nominated,
+  )
+  const rtt = pair?.currentRoundTripTime
+  const parts = [
+    r.frameWidth + '×' + r.frameHeight,
+    (r.framesPerSecond || 0) + ' fps',
+  ]
+  if (Number.isFinite(rtt)) parts.push(Math.round(rtt * 1000) + ' ms RTT')
+  if (prior?.id === r.id) {
+    const count = r.jitterBufferEmittedCount - prior.jitterBufferEmittedCount
+    if (count > 0)
+      parts.push(
+        Math.round(
+          (1000 * (r.jitterBufferDelay - prior.jitterBufferDelay)) / count,
+        ) + ' ms buffer',
+      )
+    if (!isReceiving && profile().quality === 'auto') {
+      const total = r.packetsSent - prior.packetsSent
+      const wait =
+        total > 0
+          ? (r.totalPacketSendDelay - prior.totalPacketSendDelay) / total
+          : 0
+      const slow =
+        r.qualityLimitationReason === 'cpu' || wait > 0.04 || rtt > 0.12
+      pressure = slow ? Math.max(0, pressure) + 1 : Math.min(0, pressure) - 1
+      if ((!reduced && pressure >= 3) || (reduced && pressure <= -15)) {
+        reduced = !reduced
+        pressure = 0
+        applyLive(true)
+      }
+    }
+  }
+  if (reduced && !isReceiving) parts.push('Adaptive')
+  prior = r
+  $('stats').textContent = parts.join(' · ')
 }, 1000)
 const map = {
   Enter: 36,
